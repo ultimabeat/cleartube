@@ -5,11 +5,13 @@ final class InnerTube {
     static let shared = InnerTube()
 
     private let session = URLSession(configuration: .default)
-    private let webVersion = "2.20251201.01.00"
+    static let webVersion = "2.20260708.00.00"
+    /// visitorData из ответов YouTube — без него запросы видео чаще принимают за бота
+    private(set) var visitorData: String?
     private let base = "https://www.youtube.com/youtubei/v1/"
 
     private var webContext: [String: Any] {
-        ["client": ["clientName": "WEB", "clientVersion": webVersion, "hl": "ru"]]
+        ["client": ["clientName": "WEB", "clientVersion": Self.webVersion, "hl": "ru"]]
     }
 
     // MARK: Ленты
@@ -20,6 +22,10 @@ final class InnerTube {
 
     func subscriptions(continuation: String? = nil) async throws -> Page {
         try await browse("FEsubscriptions", continuation: continuation)
+    }
+
+    func history(continuation: String? = nil) async throws -> Page {
+        try await browse("FEhistory", continuation: continuation)
     }
 
     func search(_ query: String, continuation: String? = nil) async throws -> Page {
@@ -49,13 +55,17 @@ final class InnerTube {
         var lastError: Error = YTError.noStream
         for client in PlayerClient.all {
             do {
+                if visitorData == nil { _ = try? await home() } // получить visitorData
                 let body: [String: Any] = [
                     "context": client.context,
                     "videoId": videoID,
                     "contentCheckOk": true,
                     "racyCheckOk": true,
+                    "playbackContext": ["contentPlaybackContext": ["html5Preference": "HTML5_PREF_WANTS"]],
                 ]
-                let json = try await post(client.endpoint, body: body, headers: client.headers, auth: false)
+                var headers = client.headers
+                if let visitorData { headers["X-Goog-Visitor-Id"] = visitorData }
+                let json = try await post(client.endpoint, body: body, headers: headers, auth: false)
                 let status = dig(json, "playabilityStatus", "status") as? String
                 guard status == "OK" else {
                     let reason = dig(json, "playabilityStatus", "reason") as? String
@@ -80,6 +90,18 @@ final class InnerTube {
         throw lastError
     }
 
+    /// Ответ плеера от имени вашего аккаунта — нужен только для отметки просмотра в истории.
+    func accountPlayer(for videoID: String) async throws -> [String: Any] {
+        var headers = ["X-YouTube-Client-Name": "1", "X-YouTube-Client-Version": Self.webVersion,
+                       "User-Agent": Self.webUserAgent]
+        if let visitorData { headers["X-Goog-Visitor-Id"] = visitorData }
+        let body: [String: Any] = ["context": webContext, "videoId": videoID,
+                                   "contentCheckOk": true, "racyCheckOk": true]
+        return try await post(base + "player?prettyPrint=false", body: body, headers: headers, auth: true)
+    }
+
+    static let webUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+
     // MARK: Сеть
 
     private func post(_ url: String, body: [String: Any], headers: [String: String] = [:], auth: Bool) async throws -> [String: Any] {
@@ -103,7 +125,9 @@ final class InnerTube {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw YTError.http(http.statusCode)
         }
-        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let json = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if let v = dig(json, "responseContext", "visitorData") as? String { visitorData = v }
+        return json
     }
 }
 
@@ -115,33 +139,52 @@ struct PlayerClient {
     let headers: [String: String]
     var userAgent: String { headers["User-Agent"] ?? "" }
 
+    private static func withTZ(_ c: [String: Any]) -> [String: Any] {
+        c.merging(["timeZone": "UTC", "utcOffsetMinutes": 0]) { a, _ in a }
+    }
+
+    /// Основной: отдаёт HLS без PO-токена и без расшифровки подписи
+    static let visionOS: PlayerClient = {
+        let v = "1.02"
+        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+        return PlayerClient(
+            endpoint: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            context: ["client": withTZ([
+                "clientName": "VISIONOS", "clientVersion": v,
+                "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "ru",
+            ])],
+            headers: ["User-Agent": ua, "X-YouTube-Client-Name": "101", "X-YouTube-Client-Version": v])
+    }()
+
+    /// Запасной: нужен для детских видео (ios_producer) и прямых трансляций (ios)
+    static let iosProducer: PlayerClient = {
+        let v = "0.147.945"
+        let ua = "com.google.ios.youtubeproducer/\(v) (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+        return PlayerClient(
+            endpoint: "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+            context: ["client": withTZ([
+                "clientName": "IOS_PRODUCER", "clientVersion": v,
+                "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+                "osName": "iPhone", "osVersion": "18.3.2.22D82", "hl": "ru",
+            ])],
+            headers: ["User-Agent": ua, "X-YouTube-Client-Name": "92", "X-YouTube-Client-Version": v])
+    }()
+
     static let ios: PlayerClient = {
-        let v = "20.10.4"
+        let v = "21.26.4"
         let ua = "com.google.ios.youtube/\(v) (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         return PlayerClient(
             endpoint: "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
-            context: ["client": [
+            context: ["client": withTZ([
                 "clientName": "IOS", "clientVersion": v,
                 "deviceMake": "Apple", "deviceModel": "iPhone16,2",
                 "osName": "iPhone", "osVersion": "18.3.2.22D82", "hl": "ru",
-            ]],
+            ])],
             headers: ["User-Agent": ua, "X-YouTube-Client-Name": "5", "X-YouTube-Client-Version": v])
     }()
 
-    static let androidVR: PlayerClient = {
-        let v = "1.60.19"
-        let ua = "com.google.android.apps.youtube.vr.oculus/\(v) (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-        return PlayerClient(
-            endpoint: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-            context: ["client": [
-                "clientName": "ANDROID_VR", "clientVersion": v,
-                "deviceMake": "Oculus", "deviceModel": "Quest 3",
-                "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L", "hl": "ru",
-            ]],
-            headers: ["User-Agent": ua, "X-YouTube-Client-Name": "28", "X-YouTube-Client-Version": v])
-    }()
-
-    static let all = [ios, androidVR]
+    static let all = [visionOS, iosProducer, ios]
 }
 
 /// Вытаскивает видео из ответов YouTube. Рекламные блоки пропускаются целиком.

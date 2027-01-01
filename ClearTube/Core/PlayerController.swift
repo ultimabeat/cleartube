@@ -25,6 +25,8 @@ final class PlayerController: NSObject, ObservableObject {
     private var timeObserver: Any?
     private var statusObs: NSKeyValueObservation?
     private var rateObs: NSKeyValueObservation?
+    private var reporter: WatchReporter?
+    private var lastReportAt: Double = 0
 
     override init() {
         super.init()
@@ -34,11 +36,15 @@ final class PlayerController: NSObject, ObservableObject {
 
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main
-        ) { [weak self] time in self?.skipSegmentsIfNeeded(at: time.seconds) }
+        ) { [weak self] time in
+            self?.skipSegmentsIfNeeded(at: time.seconds)
+            self?.reportProgressIfNeeded(at: time.seconds)
+        }
 
         rateObs = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
             DispatchQueue.main.async {
                 self?.isPlaying = p.timeControlStatus != .paused
+                if p.timeControlStatus == .paused { self?.reportNow() }
                 self?.updateNowPlaying()
             }
         }
@@ -61,6 +67,8 @@ final class PlayerController: NSObject, ObservableObject {
             return
         }
         loadTask?.cancel()
+        reportNow()
+        reporter = nil
         current = video
         error = nil
         isLoading = true
@@ -99,6 +107,7 @@ final class PlayerController: NSObject, ObservableObject {
                 player.replaceCurrentItem(with: item)
                 player.play()
                 isLoading = false
+                startReporting(for: video)
 
                 if segments.isEmpty {
                     let segs = (try? await SponsorBlock.segments(for: video.id)) ?? []
@@ -123,6 +132,8 @@ final class PlayerController: NSObject, ObservableObject {
 
     func stop() {
         loadTask?.cancel()
+        reportNow()
+        reporter = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         current = nil
@@ -138,6 +149,34 @@ final class PlayerController: NSObject, ObservableObject {
         player.seek(to: CMTime(seconds: seg.end, preferredTimescale: 600))
         skippedLabel = SponsorBlock.label(seg.category)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.skippedLabel = nil }
+    }
+
+    // MARK: История просмотров
+
+    private func startReporting(for video: Video) {
+        guard AuthStore.shared.isLoggedIn else { return }
+        Task { @MainActor in
+            guard let json = try? await InnerTube.shared.accountPlayer(for: video.id),
+                  current?.id == video.id,
+                  let r = WatchReporter(playerResponse: json) else { return }
+            reporter = r
+            let t = player.currentTime().seconds
+            r.start(at: t.isFinite ? t : 0)
+            lastReportAt = t.isFinite ? t : 0
+        }
+    }
+
+    private func reportProgressIfNeeded(at t: Double) {
+        guard t.isFinite, abs(t - lastReportAt) >= 20 else { return }
+        lastReportAt = t
+        reporter?.report(position: t)
+    }
+
+    private func reportNow() {
+        let t = player.currentTime().seconds
+        guard t.isFinite, t > 0 else { return }
+        lastReportAt = t
+        reporter?.report(position: t)
     }
 
     // MARK: Фон

@@ -1,6 +1,16 @@
 import SwiftUI
 
-enum FeedKind { case home, subscriptions }
+enum FeedKind {
+    case home, subscriptions, history
+
+    var title: String {
+        switch self {
+        case .home: return "Главная"
+        case .subscriptions: return "Подписки"
+        case .history: return "История"
+        }
+    }
+}
 
 struct FeedView: View {
     let kind: FeedKind
@@ -17,7 +27,7 @@ struct FeedView: View {
                 ContentUnavailableView(
                     "Войдите в аккаунт",
                     systemImage: "person.crop.circle.badge.exclamationmark",
-                    description: Text("Откройте вкладку «Аккаунт» и нажмите «Войти через Google», чтобы видеть \(kind == .home ? "рекомендации" : "подписки").")
+                    description: Text("Откройте вкладку «Аккаунт» и нажмите «Войти через Google», чтобы видеть \(kind.title.lowercased()).")
                 )
             } else if videos.isEmpty && !loading && error == nil {
                 ContentUnavailableView("Пусто", systemImage: "tray", description: Text("Потяните вниз, чтобы обновить."))
@@ -25,7 +35,7 @@ struct FeedView: View {
                 VideoList(videos: videos, loading: loading, error: error, onLoadMore: loadMore)
             }
         }
-        .navigationTitle(kind == .home ? "Главная" : "Подписки")
+        .navigationTitle(kind.title)
         .task(id: auth.isLoggedIn) { await reload() }
         .refreshable { await reload() }
     }
@@ -34,6 +44,7 @@ struct FeedView: View {
         switch kind {
         case .home: return try await InnerTube.shared.home(continuation: cont)
         case .subscriptions: return try await InnerTube.shared.subscriptions(continuation: cont)
+        case .history: return try await InnerTube.shared.history(continuation: cont)
         }
     }
 

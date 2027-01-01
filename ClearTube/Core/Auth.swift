@@ -55,7 +55,7 @@ final class AuthStore: ObservableObject {
 enum Keychain {
     private static func query(_ key: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "smotri",
+         kSecAttrService as String: "cleartube",
          kSecAttrAccount as String: key]
     }
 

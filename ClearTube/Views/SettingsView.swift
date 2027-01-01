@@ -12,6 +12,9 @@ struct SettingsView: View {
             Section("Аккаунт YouTube") {
                 if auth.isLoggedIn {
                     Label("Вы вошли в аккаунт", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                    NavigationLink { FeedView(kind: .history) } label: {
+                        Label("История просмотров", systemImage: "clock.arrow.circlepath")
+                    }
                     Button("Выйти", role: .destructive) { auth.logout() }
                 } else {
                     Button("Войти через Google") { showLogin = true }

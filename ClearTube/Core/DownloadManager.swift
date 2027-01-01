@@ -41,10 +41,10 @@ final class DownloadManager: NSObject, ObservableObject {
         try? FileManager.default.createDirectory(at: filesDir, withIntermediateDirectories: true)
 
         hlsSession = AVAssetDownloadURLSession(
-            configuration: .background(withIdentifier: "smotri.hls"),
+            configuration: .background(withIdentifier: "cleartube.hls"),
             assetDownloadDelegate: self, delegateQueue: .main)
         fileSession = URLSession(
-            configuration: .background(withIdentifier: "smotri.files"),
+            configuration: .background(withIdentifier: "cleartube.files"),
             delegate: self, delegateQueue: .main)
 
         // Загрузки, прерванные без живой задачи, помечаем как неудачные
@@ -104,6 +104,10 @@ final class DownloadManager: NSObject, ObservableObject {
         }
     }
 
+    func deleteAll() {
+        items.map(\.id).forEach(delete)
+    }
+
     func delete(_ id: String) {
         for session in [hlsSession as URLSession, fileSession!] {
             session.getAllTasks { tasks in tasks.filter { $0.taskDescription == id }.forEach { $0.cancel() } }
@@ -133,7 +137,11 @@ final class DownloadManager: NSObject, ObservableObject {
 extension DownloadManager: AVAssetDownloadDelegate, URLSessionDownloadDelegate {
     // HLS
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let id = assetDownloadTask.taskDescription else { return }
+        guard let id = assetDownloadTask.taskDescription, item(id) != nil else {
+            // загрузку отменили — удаляем недокачанный файл
+            try? FileManager.default.removeItem(at: URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(location.relativePath))
+            return
+        }
         update(id) { $0.homeRelativePath = location.relativePath }
     }
 
@@ -148,7 +156,7 @@ extension DownloadManager: AVAssetDownloadDelegate, URLSessionDownloadDelegate {
 
     // mp4
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let id = downloadTask.taskDescription else { return }
+        guard let id = downloadTask.taskDescription, item(id) != nil else { return }
         let dest = filesDir.appendingPathComponent("\(id).mp4")
         try? FileManager.default.removeItem(at: dest)
         do {

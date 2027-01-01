@@ -2,7 +2,7 @@ import SwiftUI
 import AVFoundation
 
 @main
-struct SmotriApp: App {
+struct ClearTubeApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var auth = AuthStore.shared
     @StateObject private var player = PlayerController.shared

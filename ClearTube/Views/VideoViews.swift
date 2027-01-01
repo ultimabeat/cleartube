@@ -64,7 +64,14 @@ struct VideoRow: View {
         .contentShape(Rectangle())
         .onTapGesture { player.play(video) }
         .contextMenu {
-            Button { downloads.download(video) } label: { Label("Скачать", systemImage: "arrow.down.to.line") }
+            switch downloads.item(video.id)?.state {
+            case .done?:
+                Button(role: .destructive) { downloads.delete(video.id) } label: { Label("Удалить загрузку", systemImage: "trash") }
+            case .downloading?:
+                Button { downloads.delete(video.id) } label: { Label("Отменить загрузку", systemImage: "xmark.circle") }
+            default:
+                Button { downloads.download(video) } label: { Label("Скачать", systemImage: "arrow.down.to.line") }
+            }
             ShareLink(item: video.shareURL) { Label("Поделиться", systemImage: "square.and.arrow.up") }
         }
     }
@@ -78,9 +85,17 @@ struct DownloadButton: View {
         let item = downloads.item(video.id)
         switch item?.state {
         case .done?:
-            Label("Скачано", systemImage: "checkmark.circle.fill")
+            Menu {
+                Button(role: .destructive) { downloads.delete(video.id) } label: {
+                    Label("Удалить загрузку", systemImage: "trash")
+                }
+            } label: {
+                Label("Скачано", systemImage: "checkmark.circle.fill")
+            }
         case .downloading?:
-            Label("\(Int((item?.progress ?? 0) * 100))%", systemImage: "arrow.down.circle")
+            Button { downloads.delete(video.id) } label: {
+                Label("\(Int((item?.progress ?? 0) * 100))% · Отменить", systemImage: "xmark.circle")
+            }
         default:
             Button { downloads.download(video) } label: {
                 Label(item?.state == .failed ? "Повторить" : "Скачать", systemImage: "arrow.down.to.line")
